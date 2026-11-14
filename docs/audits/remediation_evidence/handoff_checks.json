@@ -1,0 +1,67 @@
+{
+    "image_id":  "sha256:07cf8636fa0762016c1f33bff227f98ab91e01f5aaba5a3ea7d036e275b5f693",
+    "final3_api_image":  "sha256:07cf8636fa0762016c1f33bff227f98ab91e01f5aaba5a3ea7d036e275b5f693",
+    "compared_files":  34,
+    "mismatches":  [
+
+                   ],
+    "windows_tests":  42,
+    "windows_seconds":  0.509,
+    "windows_exit":  0,
+    "pip_exit":  0,
+    "pip_result":  "No broken requirements found.",
+    "logged_status_counts":  [
+                                 {
+                                     "status":  200,
+                                     "count":  102
+                                 },
+                                 {
+                                     "status":  401,
+                                     "count":  4
+                                 },
+                                 {
+                                     "status":  403,
+                                     "count":  3
+                                 },
+                                 {
+                                     "status":  204,
+                                     "count":  1
+                                 },
+                                 {
+                                     "status":  202,
+                                     "count":  43
+                                 },
+                                 {
+                                     "status":  409,
+                                     "count":  4
+                                 },
+                                 {
+                                     "status":  422,
+                                     "count":  9
+                                 },
+                                 {
+                                     "status":  413,
+                                     "count":  2
+                                 },
+                                 {
+                                     "status":  429,
+                                     "count":  6
+                                 },
+                                 {
+                                     "status":  503,
+                                     "count":  4
+                                 },
+                                 {
+                                     "status":  408,
+                                     "count":  16
+                                 },
+                                 {
+                                     "status":  404,
+                                     "count":  120
+                                 }
+                             ],
+    "events_with_missing_correlation":  0,
+    "api_log_contains_test_card":  false,
+    "db_log_contains_test_card":  false,
+    "db_log_contains_nul_marker":  false
+}

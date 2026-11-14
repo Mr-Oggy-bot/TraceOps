@@ -1,0 +1,13 @@
+# Isolated verification only; normal dev and historical audit resources are untouched.
+services:
+  api:
+    image: traceops-m1-remediation:local
+  worker:
+    image: traceops-m1-remediation:local
+  migrate:
+    image: traceops-m1-remediation:local
+  test:
+    image: traceops-m1-remediation:local
+    volumes:
+      - ../backend/tests/remediation:/remediation:ro
+      - ../docs/audits/probes:/audit:ro

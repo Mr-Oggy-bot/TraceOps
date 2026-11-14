@@ -1,0 +1,71 @@
+name: traceops-m1
+x-runtime: &runtime
+  build: ../backend
+  image: traceops-m1:local
+  restart: unless-stopped
+  environment: &common
+    DB_HOST: db
+    DB_NAME: traceops
+  depends_on:
+    migrate:
+      condition: service_completed_successfully
+services:
+  db:
+    image: postgres:17.2
+    environment:
+      POSTGRES_DB: traceops
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD:?Run scripts/init.ps1}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U postgres -d traceops"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    mem_limit: 1g
+    restart: unless-stopped
+  migrate:
+    <<: *runtime
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      <<: *common
+      DB_ADMIN_PASSWORD: ${DB_ADMIN_PASSWORD:?Run scripts/init.ps1}
+      DB_API_PASSWORD: ${DB_API_PASSWORD:?Run scripts/init.ps1}
+      DB_WORKER_PASSWORD: ${DB_WORKER_PASSWORD:?Run scripts/init.ps1}
+      DB_READER_PASSWORD: ${DB_READER_PASSWORD:?Run scripts/init.ps1}
+    command: [python, -m, app.migrate]
+  api:
+    <<: *runtime
+    environment:
+      <<: *common
+      DB_API_PASSWORD: ${DB_API_PASSWORD:?Run scripts/init.ps1}
+      DB_READER_PASSWORD: ${DB_READER_PASSWORD:?Run scripts/init.ps1}
+      BOOTSTRAP_SECRET: ${BOOTSTRAP_SECRET:?Run scripts/init.ps1}
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    mem_limit: 512m
+  worker:
+    <<: *runtime
+    environment:
+      <<: *common
+      DB_WORKER_PASSWORD: ${DB_WORKER_PASSWORD:?Run scripts/init.ps1}
+    command: [python, -m, app.worker]
+    mem_limit: 512m
+  test:
+    <<: *runtime
+    profiles: [test]
+    restart: "no"
+    environment:
+      <<: *common
+      DB_ADMIN_PASSWORD: ${DB_ADMIN_PASSWORD:?Run scripts/init.ps1}
+      DB_API_PASSWORD: ${DB_API_PASSWORD:?Run scripts/init.ps1}
+      DB_WORKER_PASSWORD: ${DB_WORKER_PASSWORD:?Run scripts/init.ps1}
+      DB_READER_PASSWORD: ${DB_READER_PASSWORD:?Run scripts/init.ps1}
+      BOOTSTRAP_SECRET: ${BOOTSTRAP_SECRET:?Run scripts/init.ps1}
+      API_URL: http://api:8000
+    command: [python, -m, pytest, -q, -p, no:cacheprovider, tests]
+volumes:
+  postgres:

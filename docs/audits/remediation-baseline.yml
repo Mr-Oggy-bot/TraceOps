@@ -1,0 +1,12 @@
+services:
+  api:
+    image: traceops-m1-audit:20261114
+  worker:
+    image: traceops-m1-audit:20261114
+  migrate:
+    image: traceops-m1-audit:20261114
+  test:
+    image: traceops-m1-audit:20261114
+    volumes:
+      - ../backend/tests/remediation:/remediation:ro
+      - ../docs/audits/probes:/audit:ro
