@@ -1,0 +1,103 @@
+name: Checks
+on:
+  pull_request:
+  push:
+    branches: [master]
+  workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        description: Full commit SHA approved for this private run
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  review:
+    if: >-
+      (github.event_name != 'workflow_dispatch' && !github.event.repository.private) ||
+      (github.event_name == 'workflow_dispatch' && github.event.repository.private &&
+       github.repository == 'Mr-Oggy-bot/TraceOps-Release-Verification')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      runtime: ${{ steps.changes.outputs.runtime }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: changes
+        env:
+          REVIEWED_SHA: ${{ inputs.reviewed_sha }}
+        name: Check patch formatting and classify changes
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            test "$(git rev-parse HEAD)" = "$REVIEWED_SHA"
+            git show --check --format= HEAD
+          else
+            git diff --check HEAD^ HEAD
+          fi
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]] || ! git diff --quiet HEAD^ HEAD -- . ':(exclude,glob)**/*.md' ':(exclude)docs/images/*.png'; then
+            echo "runtime=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Check documentation, Python syntax and indentation
+        run: |
+          python3 scripts/check_docs.py
+          python3 scripts/test_community.py
+          python3 -m compileall -q backend eval scripts
+          python3 -m tabnanny backend eval scripts
+      - name: Foundation tests
+        run: PYTHONPATH=backend python3 -m unittest discover -s backend/tests -p test_foundation.py
+  runtime:
+    needs: review
+    if: needs.review.outputs.runtime == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      COMPOSE_PARALLEL_LIMIT: '1'
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - name: Record checkout and tool versions
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "Verified checkout $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          python3 --version
+          docker version
+          docker compose version
+      - name: Run the complete packaged test under the resource guard
+        run: |
+          python3 -B scripts/ci_test.py
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            grep -Fx '| Python passes | 496 |' "$GITHUB_STEP_SUMMARY"
+            grep -Fx '| Chromium passes | 30 |' "$GITHUB_STEP_SUMMARY"
+            grep -F '23 subtests passed' "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Check both demo windows
+        timeout-minutes: 8
+        shell: bash
+        run: |
+          umask 077
+          log="$RUNNER_TEMP/demo.log"
+          python3 scripts/community.py demo > "$log" 2>&1 || {
+            echo "::error::Demo failed during build, startup or investigation"
+            exit 1
+          }
+          grep -Fx '2026-01-18T00:00:00Z DONE 12 incident logs (ERROR 6, INFO 6). 2 quotations.' "$log" >> "$GITHUB_STEP_SUMMARY"
+          grep -Fx '2026-01-18T01:00:00Z INCONCLUSIVE 0 incident logs (none). 0 quotations.' "$log" >> "$GITHUB_STEP_SUMMARY"
+      - name: Report remaining resources on failure
+        if: failure()
+        run: |
+          free -m
+          df -h .
+          timeout 15 docker system df || true
+      - name: Stop the demo if it started
+        if: always()
+        run: if test -f tmp/demo.env; then python3 scripts/community.py stop; fi

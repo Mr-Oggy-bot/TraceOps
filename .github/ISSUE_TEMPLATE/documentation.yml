@@ -1,0 +1,27 @@
+name: Documentation improvement
+description: Identify a confusing step or missing example.
+body:
+  - type: markdown
+    attributes:
+      value: "Use synthetic examples only. Keep security details, private data and credentials out of issues. Read [SECURITY.md](https://github.com/Mr-Oggy-bot/TraceOps/blob/master/SECURITY.md) for reporting guidance."
+  - type: textarea
+    id: section-1
+    attributes:
+      label: Page and section
+      description: Link the page or name a command. Include platform details.
+    validations:
+      required: true
+  - type: textarea
+    id: section-2
+    attributes:
+      label: Where you got stuck
+      description: Explain what you tried and what the documentation led you to expect.
+    validations:
+      required: true
+  - type: textarea
+    id: section-3
+    attributes:
+      label: Proposed correction
+      description: Describe a clearer instruction and how to verify it.
+    validations:
+      required: true

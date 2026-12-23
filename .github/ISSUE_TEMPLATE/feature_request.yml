@@ -1,0 +1,27 @@
+name: Feature proposal
+description: Describe a user need and a bounded change.
+body:
+  - type: markdown
+    attributes:
+      value: "Use synthetic examples only. Keep security details, private data and credentials out of issues. Read [SECURITY.md](https://github.com/Mr-Oggy-bot/TraceOps/blob/master/SECURITY.md) for reporting guidance."
+  - type: textarea
+    id: section-1
+    attributes:
+      label: Problem
+      description: Who is affected and what are they trying to do?
+    validations:
+      required: true
+  - type: textarea
+    id: section-2
+    attributes:
+      label: Proposed behavior
+      description: Include alternatives, scope and explicit non-goals.
+    validations:
+      required: true
+  - type: textarea
+    id: section-3
+    attributes:
+      label: Verification
+      description: How could a reviewer tell it works? Address evidence integrity.
+    validations:
+      required: true

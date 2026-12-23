@@ -1,0 +1,3 @@
+# Source/artifact fingerprints and migration checksums bind exact file bytes.
+# Preserve the verified working-copy representation on every platform.
+* -text whitespace=trailing-space,space-before-tab,cr-at-eol

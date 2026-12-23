@@ -1,63 +1,82 @@
 # TraceOps
 
-Evidence-grounded payment/checkout incident investigation. **M1 Data Foundation is implemented and verified locally as of 14 November 2026.** It includes typed validation, deterministic fixtures, PostgreSQL migrations/roles, authenticated durable ingestion, leased worker recovery, health/readiness and read-only evidence search. Retrieval, models, investigation reports and UI belong to later milestones.
+**Investigate a checkout incident. Inspect the records behind each quotation.**
 
-Architecture and requirements: [PLANS.md](PLANS.md), [docs/REQUIREMENTS.md](docs/REQUIREMENTS.md), [architecture review](docs/ARCHITECTURE_REVIEW.md). Current evidence and remaining gates: [M1 implementation notes](docs/M1_IMPLEMENTATION.md).
+A release went out two minutes before the checkout incident began. Did the release cause the incident? In the bundled demo, TraceOps shows the deployment and quotes a handler failure and a successful request. The timing alone leaves the cause unverified.
 
-## Run the implemented tools on Windows
+The v0.1.0 Developer Preview uses synthetic data and a deterministic offline adapter. You can inspect every quoted source and repeat the investigation without a paid model, account or GPU. [Apache-2.0](LICENSE) · [Contribution status](CONTRIBUTING.md) · [Demo guide](docs/DEMO.md) · [Roadmap](ROADMAP.md)
 
-Requires Python 3.12 or later. These tools use only the standard library; no package installation, credentials, GPU or network is required. Run from the repository root:
+## Try two incidents
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/test.ps1
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/seed.ps1
+Use Python 3.12, Git and Docker with Compose v2 and Linux containers. The first build needs internet access for images, packages and the pinned CPU embedding model. Start Docker Desktop on Windows with WSL2, or use a local Linux Docker engine.
+
+To try v0.1.0, use the tagged source on GitHub
+
+```sh
+git clone --branch v0.1.0 --single-branch https://github.com/Mr-Oggy-bot/TraceOps.git
+cd TraceOps
+python3 scripts/community.py demo
 ```
 
-The execution-policy option applies only to that PowerShell process. It does not change the user's persistent policy. Test script exit code is nonzero on failure. The seed command creates five synthetic incidents, five deployments and 60 logs in `data/generated/tuning-17`; evaluator-only ground truth goes to `data/labels/tuning-17`. Existing output is never overwritten. Select a new seed to produce a new directory:
+On Windows, replace the last line with `python scripts/community.py demo` or `powershell -NoProfile -ExecutionPolicy Bypass -File scripts/community.ps1 demo`. If you already have a supplied preview checkout, skip cloning and run the last command from its root.
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/seed.ps1 -Seed 18
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/seed.ps1 -Seed 17 -Split heldout -CasesPerFamily 10
+The command starts the stack, submits two synthetic incidents, verifies the quotes and exports two reports. The two status lines read
+
+```text
+2026-01-18T00:00:00Z DONE 12 incident logs (ERROR 6, INFO 6). 2 quotations.
+2026-01-18T01:00:00Z INCONCLUSIVE 0 incident logs (none). 0 quotations.
 ```
 
-The second command generates 50 held-out fixture candidates, not a completed benchmark or measured evaluation. Templates differ between tuning and held-out, but semantic diversity is limited. Do not tune using held-out labels. Generated data and labels are excluded from version control. Future runtime containers must copy/mount only the runtime directory, never the evaluator directory or whole repository.
+At midnight UTC, checkout and payment each contribute three ERROR and three INFO records. The two quotations come from payment. The service breakdown covers all twelve eligible records.
 
-Equivalent Python commands without the wrappers:
+Open [the local UI](http://127.0.0.1:18361/), enter only the `BOOTSTRAP_SECRET` value from `tmp/demo.env` and click **Investigate**. Choose **Inspect observation 1** to see the source. Switch to the 01:00 UTC incident and investigate again. Its deployment and runbook provide context, but there are no in-window logs to quote.
 
-```powershell
-$env:PYTHONPATH = "$PWD/backend"
-python -m unittest discover -s backend/tests -p test_foundation.py -v
-python -m app.fixtures --seed 19 --split tuning --runtime-dir data/generated/tuning-19 --labels-dir data/labels/tuning-19
+[View the actual first export](docs/examples/done.md) · [Compare the second](docs/examples/inconclusive.md) · [Check setup or stop services](docs/DEMO.md)
+
+![The synthetic payment log with its release, timestamp, evidence ID and excerpt digest in TraceOps](docs/images/evidence.png)
+
+## How it works
+
+```mermaid
+flowchart LR
+  UI["Next.js UI"] --> API["FastAPI"]
+  API --> DB[("PostgreSQL")]
+  W["Python worker"] -->|claim jobs and publish reports| DB
+  W --> G["LangGraph investigation"]
+  G --> T["Four read-only tools"]
+  T -->|facts and excerpts| DB
+  T --> I["FAISS and ONNX CPU index"]
+  W --> C["Redis cache"]
+  G --> V["Quotation checks"]
+  V --> W
 ```
 
-The generator prints structured JSON containing counts and configuration, not input payloads. Its manifest contains hashes of all runtime files and a deterministic dataset version. Files without a completed `manifest.json` are unpublished output from an interrupted generator and must not be imported.
+1. **Collect.** Validate and redact JSONL logs, incident records, deployments and documents. PostgreSQL stores durable jobs, versioned facts and canonical excerpts. The worker builds a derived document index.
+2. **Investigate.** Pin a dataset, document corpus and time range. Inspect aggregated counts, sampled logs, deployment history and hybrid runbook retrieval. The UI exposes progress and a tool trace.
+3. **Verify.** Check evidence identity, scope, digest and literal quotation. The offline adapter counts all eligible logs across services in the selected incident and keeps the earliest and latest per severity. It quotes up to two examples, including the highest severity and a contrasting informational record when available. Shortened prefixes are marked. Open the source for full context. Its hypotheses remain unverified. Mixed severities warn against assuming every request failed.
+4. **Review.** Inspect sources, submit feedback or download Markdown and PDF. `DONE` means the workflow finished with supported observations. Even entirely healthy logs can produce this status. `INCONCLUSIVE` means no observations qualified. Errors, rejected rows or removed claims can yield `PARTIAL`. A failed run can end in `FAILED`.
 
-## Application runtime status
+## Test and evaluate
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/preflight.ps1
+```sh
+python3 scripts/community.py stop
+python3 scripts/community.py test
 ```
 
-Docker Desktop with Linux containers is required; host Python/pip is optional for the runtime. Dependencies are installed inside the image from `backend/requirements.lock`. The Docker helper resolves both PATH and the per-user Docker Desktop installation. Run from the repository root:
+The test command builds images, checks TypeScript, runs Python tests against an isolated database and exercises the UI in Chromium. [Fast checks and review requirements](CONTRIBUTING.md) include a Docker-free foundation suite.
 
-```powershell
-# First setup only, when .env does not exist:
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/init.ps1
-# Start/rebuild existing dev services and wait for readiness:
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/dev.ps1
-# Authenticate, seed the database, inspect the completed job and incidents:
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/demo.ps1
-# Complete real verification in a separate project/volume on port 18000:
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify.ps1
-```
+For a separate [six-case evaluation](docs/EVALUATION.md), start the demo and run `python3 scripts/community.py evaluate` before stopping it. Evaluation code compares retrieval-only and agent runs on synthetic inputs. Repeated runs measure consistency. First repetitions supply quality denominators. Citation resolution, exact quotations, human support and cause agreement answer different questions. [Method and limitations](docs/ENGINEERING.md)
 
-On this workspace `.env` is already initialized; skip init. It refuses overwrites. Preserve `.env` with the existing named volume; changing passwords there does not rotate existing PostgreSQL roles. No secrets are printed by setup/demo. Normal API: `http://127.0.0.1:8000/api/v1/health` and `/api/v1/ready`; API examples and limits: [docs/API_M1.md](docs/API_M1.md).
+## Limits and next work
 
-The dev stack uses `traceops-m1_postgres`; verification uses `traceops-m1-verify_postgres`. Verification intentionally terminates/restarts its own API/database and stops/restarts its own worker. It leaves volumes and data intact and never targets the dev project. Avoid running verification concurrently with another verification run. Neither script executes volume deletion. To stop the dev services without deleting data:
+- Interrupted investigations may resume within three attempts and a total 120-second execution window. An ambiguous external effect or exhausted budget can still end the run. See [API limits and states](docs/API.md).
 
-```powershell
-. ./scripts/docker.ps1
-& $DockerCli compose --env-file .env -f infrastructure/docker-compose.yml stop
-```
+- The offline adapter has no diagnostic model. Neither a matching quote nor a completed report proves root cause. Human review of claim support remains open. Diagnostic accuracy and usefulness have not been established.
+- The demo is single-host, synthetic and loopback-only. Redaction is pattern-based. Keep production logs, credentials and customer data out. Hosted inference is disabled.
+- Evaluation tools are experimental and separate from the demo. No benchmark archive or human-review material ships here.
 
-Final observed verification: 61 unit/integration tests + 6 recovery tests + 4 container lifecycle assertions passed. Offline wrapper: 41 unit tests passed (a subset of the 61). See [M1 evidence](docs/M1_IMPLEMENTATION.md) for detailed assertions and limitations. M2 has not started.
+Useful first contributions include keyboard testing, clearer trace displays and reproducible setup reports. Read [CONTRIBUTING](CONTRIBUTING.md), [security guidance](SECURITY.md) and [governance](GOVERNANCE.md) before sharing anything.
+
+## License
+
+TraceOps source and documentation are licensed under the [Apache License 2.0](LICENSE). [Third-party terms](THIRD_PARTY.md) apply to the software and model downloaded during setup. This preview distributes source only.

@@ -21,7 +21,12 @@ def main() -> None:
                 connection.exec_driver_sql(command.as_string())
             connection.exec_driver_sql(f"GRANT USAGE ON SCHEMA public TO {name}")
         connection.exec_driver_sql("CREATE TABLE IF NOT EXISTS schema_migrations(version text PRIMARY KEY, checksum text NOT NULL)")
-        for path in sorted(Path("migrations").glob("*.sql")):
+        paths=sorted(Path("migrations").glob("*.sql"))
+        available={path.name for path in paths}
+        applied=set(connection.execute(text('SELECT version FROM schema_migrations')).scalars())
+        if not paths or applied-available:
+            raise RuntimeError('unsupported_database_schema')
+        for path in paths:
             body = path.read_text()
             checksum = hashlib.sha256(body.encode()).hexdigest()
             previous = connection.execute(text("SELECT checksum FROM schema_migrations WHERE version=:version"), {"version": path.name}).scalar()
@@ -43,12 +48,18 @@ def main() -> None:
             connection.exec_driver_sql(f"ALTER ROLE {role} SET log_parameter_max_length_on_error=0")
             connection.exec_driver_sql(f"ALTER ROLE {role} SET log_min_error_statement='panic'")
             connection.exec_driver_sql(f"ALTER ROLE {role} SET log_error_verbosity='terse'")
+    from app.investigations.checkpoints import setup
+    setup()
     print('{"event":"migrations_verified"}')
 
 
 if __name__ == "__main__":
     try:
         main()
+    except RuntimeError as error:
+        if str(error) in {'unsupported_database_schema','migration_checksum_mismatch'}:
+            raise SystemExit(str(error)) from None
+        raise SystemExit("migration_failed; check database connectivity, credentials and migration checksums") from None
     except Exception:
         # Role DDL contains literal passwords; never emit exception SQL/tracebacks.
         raise SystemExit("migration_failed; check database connectivity, credentials and migration checksums") from None

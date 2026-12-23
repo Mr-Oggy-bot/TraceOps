@@ -202,7 +202,7 @@ def test_rate_limiter_is_persistent():
 def test_migrations_have_checksums_and_are_applied():
     with engine("admin").connect() as c:
         rows = c.execute(text("SELECT version,checksum FROM schema_migrations ORDER BY version")).all()
-    assert [version for version,_ in rows] == ['001_foundation.sql','002_publication_guard.sql','003_m1_security.sql']
+    assert [version for version,_ in rows] == ['001_foundation.sql','002_publication_guard.sql','003_m1_security.sql','004_retrieval.sql','005_investigations.sql','006_m4_deadlines.sql','007_evaluations.sql','008_evaluation_capabilities.sql']
     for version, checksum in rows:
         assert hashlib.sha256(Path("migrations", version).read_text().encode()).hexdigest() == checksum
 

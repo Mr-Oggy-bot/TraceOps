@@ -1,0 +1,8 @@
+# Verification only; PDF readers/audit tooling never enter the runtime image.
+ARG RUNTIME=traceops-community-api:local
+FROM ${RUNTIME}
+USER root
+COPY requirements-test.lock .
+RUN pip install --no-cache-dir -c requirements.lock -r requirements-test.lock pypdf==7.2.0 PyMuPDF==1.28.2 && pip check
+COPY tests tests
+USER traceops
