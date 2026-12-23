@@ -36,13 +36,19 @@ def safe_output(value, key: str = ""):
     if isinstance(value, (list, tuple)):
         return [safe_output(item, key) for item in value]
     if isinstance(value, str):
-        if key in {"id", "incident_id", "scenario_id", "dataset_id", "job_id", "trace_id"}:
+        if key in {"id", "incident_id", "scenario_id", "dataset_id", "job_id", "trace_id", "document_id", "corpus_id", "chunk_id", "investigation_id", "dataset_version", "corpus_version"}:
             try:
                 return str(UUID(value))
             except ValueError:
                 pass
-        if key == "evidence_id":
+        if key in {"evidence_id","evidence_ids"}:
             try:
+                if value.startswith('doc:'):
+                    return 'doc:'+str(UUID(value[4:]))
+                if value.startswith('agg:'):
+                    _,identity,digest=value.split(':')
+                    if not re.fullmatch('[0-9a-f]{16}',digest): raise ValueError
+                    return f'agg:{UUID(identity)}:{digest}'
                 left, right = value.split(":")
                 return f"{UUID(left)}:{UUID(right)}"
             except ValueError:

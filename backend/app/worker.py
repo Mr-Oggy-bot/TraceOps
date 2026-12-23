@@ -7,6 +7,7 @@ import time
 import subprocess
 import sys
 import signal
+import psycopg
 from dataclasses import asdict,replace
 from datetime import datetime, timezone
 from sqlalchemy import text
@@ -24,7 +25,16 @@ def claim() -> dict | None:
         c.execute(text("SELECT pg_advisory_xact_lock(7003)"))
         c.execute(text("UPDATE jobs SET state='EXPIRED',completed_at=now() WHERE state='QUEUED' AND created_at<now()-interval '30 minutes'"))
         c.execute(text("UPDATE jobs SET state='FAILED',completed_at=now(),summary='{\"error\":\"attempt_limit\"}' WHERE state='RUNNING' AND lease_until<now() AND generation>=3"))
+        c.execute(text("UPDATE jobs SET state='FAILED',completed_at=now(),summary='{\"error\":\"execution_deadline_exhausted\"}' WHERE kind='investigation' AND state='RUNNING' AND lease_until<clock_timestamp() AND execution_deadline_at<=clock_timestamp()"))
         c.execute(text("UPDATE datasets SET status='FAILED' WHERE id IN (SELECT dataset_id FROM jobs WHERE state IN ('FAILED','EXPIRED')) AND status='PENDING'"))
+        reconciled=c.execute(text("""UPDATE investigations i SET state='FAILED',attempt=j.generation,completed_at=now(),report=jsonb_build_object('status','FAILED','error',coalesce(j.summary->>'error','job_expired_or_exhausted'))
+            FROM jobs j WHERE i.id=j.id AND j.state IN ('FAILED','EXPIRED') AND i.state NOT IN ('DONE','INCONCLUSIVE','PARTIAL','FAILED')"""))
+        # Terminal state and final event commit with failed job reconciliation.
+        c.execute(text("""INSERT INTO investigation_events(investigation_id,seq,attempt,data)
+            SELECT i.id,coalesce((SELECT max(e.seq) FROM investigation_events e WHERE e.investigation_id=i.id),0)+1,
+                   i.attempt,'{"type":"terminal","state":"FAILED"}'::jsonb
+            FROM investigations i JOIN jobs j ON j.id=i.id WHERE i.state='FAILED' AND j.state IN ('FAILED','EXPIRED')
+            AND NOT EXISTS(SELECT 1 FROM investigation_events e WHERE e.investigation_id=i.id AND e.data->>'type'='terminal')"""))
         if c.execute(text("SELECT 1 FROM jobs WHERE state='RUNNING' AND lease_until>now() LIMIT 1")).first():
             return None
         row = query_one(c, """SELECT * FROM jobs WHERE state='QUEUED' OR
@@ -32,9 +42,13 @@ def claim() -> dict | None:
             ORDER BY created_at,id LIMIT 1 FOR UPDATE SKIP LOCKED""")
         if not row:
             return None
+        # Leave room for two takeovers inside the immutable 120-second
+        # investigation clock. Other jobs retain their original lease.
+        if row["kind"] == "investigation":
+            lease = min(lease, 35)
         generation = row["generation"] + 1
         updated = query_one(c, """UPDATE jobs SET state='RUNNING',generation=:g,
-            lease_until=clock_timestamp()+make_interval(secs=>:lease) WHERE id=:id RETURNING *""",
+            lease_until=least(clock_timestamp()+make_interval(secs=>:lease),coalesce(execution_deadline_at,'infinity'::timestamptz)) WHERE id=:id RETURNING *""",
             g=generation, lease=lease, id=row["id"])
         return dict(updated)
 
@@ -113,6 +127,27 @@ def execute_attempt(identity: str, generation: int) -> bool:
     with engine("worker").connect() as c:
         row = query_one(c, "SELECT * FROM jobs WHERE id=:id AND generation=:g", id=identity, g=generation)
     if row:
+        from app.telemetry import run_id,correlation_id,span,flush
+        run_id.set(str(row['id']))
+        correlation_id.set(row['payload'].get('request_correlation_id',''))
+        try:
+            with span('worker.attempt',attempt=generation,
+                      queue_age_ms=round(((row.get('execution_started_at') or datetime.now(timezone.utc))-row['created_at']).total_seconds()*1000),
+                      lease_remaining_ms=max(0,round((row['lease_until']-datetime.now(timezone.utc)).total_seconds()*1000))):
+                return dispatch(dict(row))
+        finally:
+            flush()
+    return False
+
+
+def dispatch(row: dict) -> bool:
+    if row:
+        if row['kind']=='investigation':
+            from app.investigations.workflow import execute
+            return execute(dict(row))
+        if row['kind'] != 'logs':
+            from app.retrieval.worker import execute
+            return execute(dict(row))
         return publish(dict(row))
     return False
 
@@ -139,6 +174,8 @@ def supervise(job: dict) -> bool:
 
 
 def main() -> None:
+    from app.config import validate_runtime
+    validate_runtime('worker')
     parser = argparse.ArgumentParser()
     parser.add_argument("--once", action="store_true")
     parser.add_argument("--execute")
@@ -148,17 +185,24 @@ def main() -> None:
         try:
             if not execute_attempt(args.execute, args.generation):
                 raise SystemExit(2)
-        except (SQLAlchemyError, RuntimeError):
+        except (SQLAlchemyError, RuntimeError, psycopg.Error):
             print('{"event":"worker_dependency_or_lease_error"}', flush=True)
             raise SystemExit(1) from None
         return
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    try:
+        from app.retrieval.worker import verify_active
+        verify_active()
+    except (SQLAlchemyError,RuntimeError):
+        # Log a safe setup failure, but keep ingestion available to rebuild a
+        # missing derived generation. Each retrieval also validates its manifest.
+        print('{"event":"retrieval_index_unavailable"}',flush=True)
     while True:
         try:
             job = claim()
             if job:
                 success = supervise(job)
-                print(json.dumps({"event": "ingestion_attempt", "job_id": str(job["id"]), "published": success}), flush=True)
+                print(json.dumps({"event": "ingestion_attempt", "job_id": str(job["id"]), "kind":job['kind'], "attempt_completed": success}), flush=True)
         except (SQLAlchemyError, RuntimeError):
             # Never echo DB parameters, payloads, credentials or exception text.
             print('{"event":"worker_dependency_or_lease_error"}', flush=True)

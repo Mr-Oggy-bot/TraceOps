@@ -1,0 +1,8 @@
+FROM mcr.microsoft.com/playwright:v1.65.1-noble
+WORKDIR /app
+ENV NEXT_TELEMETRY_DISABLED=1
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY tsconfig.json next-env.d.ts playwright.config.ts ./
+COPY tests tests
+CMD ["npm","run","test:e2e"]

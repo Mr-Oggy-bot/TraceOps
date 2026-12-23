@@ -4,7 +4,7 @@ import hashlib
 import json
 import logging
 import time
-from typing import Annotated
+from typing import Annotated,Literal
 from uuid import UUID, uuid4
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -20,12 +20,18 @@ from app.search import Filters, run_tool
 from app.boundary import SecurityBoundary
 from app.security import safe_output, REDACTION_VERSION
 from app.ingestion.jsonl import canonical_json
+from app.retrieval.schemas import DocumentsUpload, RetrievalQuery
 
 app = FastAPI(title="TraceOps M1", docs_url=None, redoc_url=None)
 log = logging.getLogger("traceops")
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 app.add_middleware(SecurityBoundary)
+from app.investigations.api import router as investigations_router
+app.include_router(investigations_router)
+from app.evaluations.api import router as evaluations_router
+app.include_router(evaluations_router)
 User = Annotated[str, Depends(auth.authenticate)]
+ControlUser = Annotated[str, Depends(auth.investigator)]
 
 
 class Upload(BaseModel):
@@ -70,9 +76,15 @@ def ready():
     return {"status": "ready", "schema_version": 1}
 
 
+@app.get('/api/v1/operations')
+def operations(user: User):
+    with engine('api').connect() as connection:
+        return safe_output(dict(connection.execute(text('SELECT * FROM local_operations')).mappings().one()))
+
+
 @app.post("/api/v1/session")
-def session(x_bootstrap_secret: Annotated[str, Header(max_length=256)]):
-    return {"access_token": auth.bootstrap(x_bootstrap_secret), "token_type": "bearer", "expires_in": 3600}
+def session(x_bootstrap_secret: Annotated[str, Header(max_length=256)],x_session_purpose: Annotated[Literal['investigation','evaluation'],Header()]='investigation'):
+    return {"access_token": auth.bootstrap(x_bootstrap_secret,x_session_purpose), "token_type": "bearer", "expires_in": 3600,'purpose':x_session_purpose}
 
 
 @app.delete("/api/v1/session", status_code=204)
@@ -82,7 +94,7 @@ def logout(user: User):
 
 
 @app.post("/api/v1/ingest/logs", status_code=202)
-def ingest(upload: Upload, user: User, idempotency_key: Annotated[UUID, Header()]):
+def ingest(upload: Upload, user: ControlUser, idempotency_key: Annotated[UUID, Header()]):
     try:
         payload = prepare(upload.jsonl.encode("utf-8"), upload.incidents, upload.deployments)
     except (UnicodeEncodeError, TypeError, AttributeError):
@@ -109,7 +121,7 @@ def ingest(upload: Upload, user: User, idempotency_key: Annotated[UUID, Header()
 @app.get("/api/v1/jobs/{job_id}")
 def job(job_id: UUID, user: User):
     with engine("api").connect() as c:
-        row = query_one(c, "SELECT id,dataset_id,state,generation,summary,created_at,completed_at FROM jobs WHERE id=:id", id=job_id)
+        row = query_one(c, "SELECT id,dataset_id,kind,state,generation,summary,created_at,completed_at FROM jobs WHERE id=:id", id=job_id)
     if row is None:
         raise HTTPException(404, "job_not_found")
     return safe_output(dict(row)) | {"response_redaction_version": REDACTION_VERSION}
@@ -151,8 +163,24 @@ def incidents(user: User, dataset_id: UUID, service: str | None = None, status: 
             "next_offset": offset+limit if len(rows)==limit else None, "response_redaction_version": REDACTION_VERSION}
 
 
+@app.post('/api/v1/ingest/docs',status_code=202)
+def ingest_documents(upload: DocumentsUpload, user: ControlUser, idempotency_key: Annotated[UUID,Header()]):
+    from app.retrieval.api import upload as enqueue_documents
+    return enqueue_documents(upload,idempotency_key)
+
+
+@app.post('/api/v1/search/docs',status_code=202)
+def search_documents(request: RetrievalQuery, user: ControlUser, idempotency_key: Annotated[UUID,Header()]):
+    from app.retrieval.api import search as enqueue_retrieval
+    return enqueue_retrieval(request,idempotency_key)
+
+
 @app.post("/api/v1/search/{tool}")
-def search(tool: str, filters: Filters, user: User):
+def search(tool: str, filters: Filters, user: ControlUser):
+    if tool not in {"logs","aggregate","deployments"}:
+        raise HTTPException(403,"tool_not_allowlisted")
+    if tool == "deployments" and filters.incident_id is not None:
+        raise HTTPException(422,"invalid_filters")
     try:
         return {"items": run_tool(tool, filters), "dataset_id": str(filters.dataset_id),
                 "query_version": f"{tool}-v1", "filters": filters.model_dump(mode="json"),
@@ -163,6 +191,9 @@ def search(tool: str, filters: Filters, user: User):
 
 @app.get("/api/v1/evidence/{evidence_id}")
 def evidence(evidence_id: str, user: User):
+    if evidence_id.startswith('doc:'):
+        from app.retrieval.api import evidence as document_evidence
+        return document_evidence(evidence_id[4:])
     try:
         dataset, identity = (UUID(part) for part in evidence_id.split(":"))
     except ValueError:

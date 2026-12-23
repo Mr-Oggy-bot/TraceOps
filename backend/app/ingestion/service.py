@@ -2,6 +2,7 @@
 from __future__ import annotations
 from dataclasses import asdict
 import hashlib
+import os
 from uuid import uuid4
 from sqlalchemy import text
 from app.db import engine, query_one
@@ -15,7 +16,9 @@ class AdmissionError(Exception):
         self.code, self.status = code, status
 
 
-def accept(payload: dict, key: str, request_hash: str | None = None, legacy_hash: str | None = None) -> dict:
+def accept(payload: dict, key: str, request_hash: str | None = None, legacy_hash: str | None = None, *, kind: str = 'logs', on_create=None) -> dict:
+    if kind not in {'logs', 'docs', 'retrieval', 'investigation'}:
+        raise ValueError('invalid_job_kind')
     encoded = canonical_json(payload)
     digest = request_hash or "v2:" + hashlib.sha256(encoded).hexdigest()
     with engine("api").begin() as c:
@@ -27,12 +30,21 @@ def accept(payload: dict, key: str, request_hash: str | None = None, legacy_hash
             return {"job_id": str(old["id"]), "replayed": True}
         if c.execute(text("SELECT count(*) FROM jobs WHERE state IN ('QUEUED','RUNNING')")).scalar() >= 10:
             raise AdmissionError("queue_full", 429)
+        # Conservative physical database admission ceiling, separate from exact
+        # historical logical-byte accounting. Replays remain available above it.
+        disk_budget=int(os.getenv('TRACEOPS_DATABASE_BUDGET_BYTES',str(512*1024*1024)))
+        if not 64*1024*1024<=disk_budget<=2*1024*1024*1024:
+            raise ValueError('invalid_database_budget')
+        if c.execute(text('SELECT pg_database_size(current_database())')).scalar()>=disk_budget:
+            raise AdmissionError('database_storage_budget_exhausted',429)
         if c.execute(text("SELECT coalesce(sum(canonical_bytes),0) FROM jobs")).scalar() + len(encoded) > 64 * 1024 * 1024:
             raise AdmissionError("storage_budget_exhausted", 429)
         identity, dataset = str(uuid4()), str(uuid4())
         c.execute(text("INSERT INTO datasets(id,status) VALUES (:id,'PENDING')"), {"id": dataset})
-        c.execute(text("INSERT INTO jobs(id,dataset_id,idempotency_key,request_hash,payload,canonical_bytes) VALUES (:id,:dataset,:key,:digest,CAST(:body AS jsonb),:size)"),
-                  {"id": identity, "dataset": dataset, "key": key, "digest": digest, "body": encoded.decode(), "size": len(encoded)})
+        c.execute(text("INSERT INTO jobs(id,dataset_id,idempotency_key,request_hash,payload,canonical_bytes,kind) VALUES (:id,:dataset,:key,:digest,CAST(:body AS jsonb),:size,:kind)"),
+                  {"id": identity, "dataset": dataset, "key": key, "digest": digest, "body": encoded.decode(), "size": len(encoded), 'kind':kind})
+        if on_create is not None:
+            on_create(c,identity)
     return {"job_id": identity, "replayed": False}
 
 

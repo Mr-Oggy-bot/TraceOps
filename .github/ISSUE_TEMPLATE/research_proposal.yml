@@ -1,0 +1,27 @@
+name: Research proposal
+description: Request methodological review before experiments.
+body:
+  - type: markdown
+    attributes:
+      value: "Use synthetic examples only. Keep security details, private data and credentials out of issues. Read [SECURITY.md](https://github.com/Mr-Oggy-bot/TraceOps/blob/master/SECURITY.md) for reporting guidance."
+  - type: textarea
+    id: section-1
+    attributes:
+      label: Question and motivation
+      description: State a falsifiable hypothesis and what a negative result would mean.
+    validations:
+      required: true
+  - type: textarea
+    id: section-2
+    attributes:
+      label: Protocol
+      description: Specify synthetic inputs, split isolation, baselines, denominators, uncertainty and compute bounds.
+    validations:
+      required: true
+  - type: textarea
+    id: section-3
+    attributes:
+      label: Integrity and review
+      description: Describe confounders, reviewer needs, disclosure risks and what requires maintainer approval. No private labels.
+    validations:
+      required: true

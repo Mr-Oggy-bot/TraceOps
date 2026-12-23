@@ -1,0 +1,27 @@
+name: Bug report
+description: Report a reproducible problem using synthetic data.
+body:
+  - type: markdown
+    attributes:
+      value: "Use synthetic examples only. Keep security details, private data and credentials out of issues. Read [SECURITY.md](https://github.com/Mr-Oggy-bot/TraceOps/blob/master/SECURITY.md) for reporting guidance."
+  - type: textarea
+    id: section-1
+    attributes:
+      label: Environment and commit
+      description: What versions of TraceOps, Docker, Python and the OS were involved?
+    validations:
+      required: true
+  - type: textarea
+    id: section-2
+    attributes:
+      label: Steps to reproduce
+      description: Include a minimal synthetic input and commands.
+    validations:
+      required: true
+  - type: textarea
+    id: section-3
+    attributes:
+      label: Expected and actual behavior
+      description: Give both outcomes and any sanitized error code.
+    validations:
+      required: true

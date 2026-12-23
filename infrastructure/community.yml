@@ -1,0 +1,167 @@
+# Isolated local staging, never a public deployment configuration.
+name: traceops-community
+x-log: &log
+  driver: json-file
+  options: {max-size: '10m', max-file: '2'}
+x-runtime: &runtime
+  image: ${COMPOSE_PROJECT_NAME}-api:local
+  build: ../backend
+  restart: 'no'
+  read_only: true
+  tmpfs: ['/tmp:size=32m,mode=1777']
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 96
+  logging: *log
+  environment: &common
+    DB_HOST: db
+    DB_NAME: traceops
+    TRACEOPS_HOSTED_ENABLED: '0'
+    LANGSMITH_TRACING: 'false'
+    LANGCHAIN_TRACING_V2: 'false'
+    OMP_NUM_THREADS: '2'
+    TOKENIZERS_PARALLELISM: 'false'
+  depends_on:
+    migrate: {condition: service_completed_successfully}
+services:
+  db:
+    image: postgres:17.2
+    environment:
+      POSTGRES_DB: traceops
+      POSTGRES_PASSWORD: ${DB_ADMIN_PASSWORD:?Run scripts/community.py}
+    volumes: [postgres:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U postgres -d traceops']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    mem_limit: 1g
+    logging: *log
+    restart: 'no'
+  migrate:
+    <<: *runtime
+    restart: 'no'
+    depends_on:
+      db: {condition: service_healthy}
+    environment:
+      <<: *common
+      DB_ADMIN_PASSWORD: ${DB_ADMIN_PASSWORD:?Run scripts/community.py}
+      DB_API_PASSWORD: ${DB_API_PASSWORD:?Run scripts/community.py}
+      DB_WORKER_PASSWORD: ${DB_WORKER_PASSWORD:?Run scripts/community.py}
+      DB_READER_PASSWORD: ${DB_READER_PASSWORD:?Run scripts/community.py}
+    command: [python, -m, app.migrate]
+    mem_limit: 512m
+  api:
+    <<: *runtime
+    environment:
+      <<: *common
+      TRACEOPS_ENV: staging
+      DB_API_PASSWORD: ${DB_API_PASSWORD:?Run scripts/community.py}
+      DB_READER_PASSWORD: ${DB_READER_PASSWORD:?Run scripts/community.py}
+      BOOTSTRAP_SECRET: ${BOOTSTRAP_SECRET:?Run scripts/community.py}
+      TRACEOPS_UI_ORIGINS: http://127.0.0.1:${DEMO_UI_PORT:-18361},http://localhost:${DEMO_UI_PORT:-18361},http://127.0.0.1:3000,http://localhost:3000
+    # Ignore all forwarded IP/protocol headers; no proxy trust is configured.
+    command: [uvicorn, app.api:app, --host, '0.0.0.0', --port, '8000', --no-access-log, --no-proxy-headers]
+    mem_limit: 768m
+  worker:
+    <<: *runtime
+    environment:
+      <<: *common
+      TRACEOPS_ENV: staging
+      DB_WORKER_PASSWORD: ${DB_WORKER_PASSWORD:?Run scripts/community.py}
+      DB_READER_PASSWORD: ${DB_READER_PASSWORD:?Run scripts/community.py}
+      TRACEOPS_CACHE_ENABLED: '1'
+      TRACEOPS_REDIS_HOST: redis
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+      redis: {condition: service_started}
+    volumes: [indexes:/var/lib/traceops/indexes]
+    command: [python, -m, app.worker]
+    mem_limit: 1g
+  redis:
+    image: redis:7.4.2-alpine
+    user: redis
+    command: [redis-server, --maxmemory, 128mb, --maxmemory-policy, allkeys-lru, --save, '', --appendonly, 'no']
+    mem_limit: 192m
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging: *log
+  ui:
+    build: ../frontend
+    image: ${COMPOSE_PROJECT_NAME}-ui:local
+    environment: {BACKEND_URL: 'http://api:8000'}
+    ports: ['127.0.0.1:${DEMO_UI_PORT:-18361}:3000']
+    networks: [default, loopback]
+    depends_on: [api]
+    read_only: true
+    tmpfs: ['/tmp:size=16m,mode=1777']
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 512m
+    logging: *log
+  test:
+    <<: *runtime
+    image: ${COMPOSE_PROJECT_NAME}-verification:local
+    build:
+      context: ../backend
+      dockerfile: Dockerfile.m6-verification
+      args:
+        RUNTIME: ${COMPOSE_PROJECT_NAME}-api:local
+    profiles: [test]
+    restart: 'no'
+    read_only: false
+    environment:
+      <<: *common
+      DB_ADMIN_PASSWORD: ${DB_ADMIN_PASSWORD:?Run scripts/community.py}
+      DB_API_PASSWORD: ${DB_API_PASSWORD:?Run scripts/community.py}
+      DB_WORKER_PASSWORD: ${DB_WORKER_PASSWORD:?Run scripts/community.py}
+      DB_READER_PASSWORD: ${DB_READER_PASSWORD:?Run scripts/community.py}
+      BOOTSTRAP_SECRET: ${BOOTSTRAP_SECRET:?Run scripts/community.py}
+      API_URL: http://api:8000
+      TRACEOPS_ISOLATED_VERIFICATION: '1'
+      TRACEOPS_CACHE_ENABLED: '1'
+      TRACEOPS_REDIS_HOST: redis
+      PYTHONPATH: /srv:/evaluator
+    volumes:
+      - indexes:/var/lib/traceops/indexes
+      - ../eval:/evaluator:ro
+    mem_limit: 1g
+  evaluator:
+    <<: *runtime
+    profiles: [evaluation]
+    mem_limit: 512m
+    environment:
+      <<: *common
+      DB_ADMIN_PASSWORD: ${DB_ADMIN_PASSWORD:?Run scripts/community.py}
+      DB_READER_PASSWORD: ${DB_READER_PASSWORD:?Run scripts/community.py}
+      BOOTSTRAP_SECRET: ${BOOTSTRAP_SECRET:?Run scripts/community.py}
+      API_URL: http://api:8000
+      PYTHONPATH: /srv:/evaluator
+      EVAL_RESULTS: /var/lib/traceops/evaluation/results
+    volumes:
+      - evaluation:/var/lib/traceops/evaluation
+      - ../eval:/evaluator:ro
+  browser:
+    profiles: [test]
+    build: {context: ../frontend, dockerfile: Dockerfile.test}
+    image: ${COMPOSE_PROJECT_NAME}-browser:local
+    network_mode: service:ui
+    environment:
+      UI_URL: http://127.0.0.1:3000
+      BOOTSTRAP_SECRET: ${BOOTSTRAP_SECRET:?Run scripts/community.py}
+    mem_limit: 1g
+    shm_size: 256m
+networks:
+  loopback:
+    ipam:
+      config: [{subnet: '${DEMO_UI_SUBNET:?Run scripts/community.py}'}]
+  default:
+    internal: true
+    ipam:
+      config: [{subnet: '${DEMO_SUBNET:?Run scripts/community.py}'}]
+volumes:
+  postgres:
+  indexes:
+  evaluation:
