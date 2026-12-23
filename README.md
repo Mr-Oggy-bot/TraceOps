@@ -1,12 +1,20 @@
 # TraceOps
 
+## [Try the Interactive Playground](https://mr-oggy-bot.github.io/TraceOps/)
+
+Explore two recorded investigations, inspect the evidence behind each quotation and decide whether the available records support a root-cause conclusion.
+
+The browser playground uses recorded synthetic data. No login, Docker, live backend or AI model is needed. To run the full application and produce fresh reports, use [the local Docker demo](docs/DEMO.md).
+
+[![Checkout incident timeline and service counts in the TraceOps playground](playground/preview.png)](https://mr-oggy-bot.github.io/TraceOps/)
+
 **Investigate a checkout incident. Inspect the records behind each quotation.**
 
 A release went out two minutes before the checkout incident began. Did the release cause the incident? In the bundled demo, TraceOps shows the deployment and quotes a handler failure and a successful request. The timing alone leaves the cause unverified.
 
 The v0.1.0 Developer Preview uses synthetic data and a deterministic offline adapter. You can inspect every quoted source and repeat the investigation without a paid model, account or GPU. [Apache-2.0](LICENSE) · [Contribution status](CONTRIBUTING.md) · [Demo guide](docs/DEMO.md) · [Roadmap](ROADMAP.md)
 
-## Try two incidents
+## Run two incidents locally with Docker
 
 Use Python 3.12, Git and Docker with Compose v2 and Linux containers. The first build needs internet access for images, packages and the pinned CPU embedding model. Start Docker Desktop on Windows with WSL2, or use a local Linux Docker engine.
 
