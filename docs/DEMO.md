@@ -27,6 +27,35 @@ If Ubuntu only finds the Docker Desktop Windows shim on PATH, use the Linux Dock
 
 [First report](images/done.png) · [Inconclusive report](images/inconclusive.png) · [Recorded exports](examples/done.md) · [Presentation scripts](WALKTHROUGH.md)
 
+## Check health, readiness and worker progress
+
+With the demo running, call both probes. Neither needs a session. Change the port if you set `DEMO_UI_PORT`.
+
+```sh
+curl -i http://127.0.0.1:18361/api/v1/health
+curl -i http://127.0.0.1:18361/api/v1/ready
+```
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:18361/api/v1/health
+Invoke-RestMethod http://127.0.0.1:18361/api/v1/ready
+```
+
+| Probe | Success body | What HTTP 200 means |
+| --- | --- | --- |
+| `/health` (liveness) | `{"status":"alive","milestone":"M1"}` | The API process answered. It does not touch the database. `M1` is a historical label, not the current version. |
+| `/ready` (readiness) | `{"status":"ready","schema_version":1}` | The API could read the `jobs` table with its API role and the `incidents` table with its reader role at that moment. Empty tables also pass. |
+
+When a database read fails, `/ready` returns an error code instead, normally with HTTP 503, while `/health` can still return 200. `curl -i` shows the status and body. `Invoke-RestMethod` reports an error.
+
+Compose runs `/ready` inside the API container and starts the UI once it passes. `python scripts/community.py status` shows the result as `healthy` or `unhealthy`. This gates startup only. A later failure changes the status but does not restart the API or stop the UI.
+
+Readiness does not check the worker, Redis or the retrieval index. Jobs can be accepted and stay queued while `/ready` returns 200. To confirm that the worker is progressing, follow an investigation:
+
+1. Start one in the UI and note the ID after **Run**. The accepted response gives its `status_url` as `/api/v1/investigations/{id}`.
+2. Watch **Investigation progress**, or poll `status_url` with a session's bearer token as the [example client](../scripts/scenario.py) does. Continue until `state` is `DONE`, `INCONCLUSIVE`, `PARTIAL` or `FAILED`. Quick runs can finish before you see an intermediate state.
+3. Open **Tool trace**, or read `traces` in the response. Each entry gives a tool's name, status and elapsed time. A run that stays in `NEW` with no traces suggests that the worker is stopped or busy with another job.
+
 ## Troubleshooting
 
 | Symptom | Check |
@@ -34,7 +63,7 @@ If Ubuntu only finds the Docker Desktop Windows shim on PATH, use the Linux Dock
 | Cannot connect to Docker | Start the Linux engine and wait for `docker info`. Use a local context. |
 | Image build stalls or fails | Check registry, npm, PyPI and Chroma model archive access. The first build downloads dependencies. Keep checksum verification enabled. |
 | Address overlap or port in use | Before starting, choose unused private /24 networks via `DEMO_SUBNET` and `DEMO_UI_SUBNET` or set `DEMO_UI_PORT`. Defaults use project-specific subnets in 10.234 and 10.235 and ports 18361 for demo and 18363 for tests. Keep overrides consistent for the project. |
-| UI unavailable | Run `status`. A migration exiting 0 is normal. Check [health](http://127.0.0.1:18361/api/v1/health) and [readiness](http://127.0.0.1:18361/api/v1/ready). The historical health field says M1. Readiness checks database access. Neither proves worker progress. |
+| UI unavailable | Run `status`. A migration exiting 0 is normal. The UI starts only after the API container is healthy. If the API is unhealthy, check that the database is running. Then [run both probes](#check-health-readiness-and-worker-progress). |
 | Missing report or HTTP 429 | Check worker status. Let the rate window elapse before retrying. A failed job can replay its saved failure. Preserve it and reproduce in a fresh checkout. |
 | Sign-in fails | Use this checkout's `tmp/demo.env`. An existing root `.env` belongs to older scripts. Do not regenerate passwords for populated volumes. |
 
