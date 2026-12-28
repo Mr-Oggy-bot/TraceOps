@@ -1,5 +1,7 @@
 # TraceOps
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25717112.svg)](https://doi.org/10.5281/zenodo.25717112)
+
 ## [Try the Interactive Playground](https://mr-oggy-bot.github.io/TraceOps/)
 
 Explore two recorded investigations, inspect the evidence behind each quotation and decide whether the available records support a root-cause conclusion.
